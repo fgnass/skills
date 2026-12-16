@@ -5,110 +5,93 @@ description: Analyze a React or Preact + Tailwind frontend and suggest improveme
 
 # Improve Frontend Architecture
 
-Surface frontend friction and propose **consolidation opportunities** — moves that turn scattered, hand-rolled UI into a small set of reusable **primitives** and **components** driven by **variants** and **tokens**. The aim is one place to change each visual decision, and one consistent way to reach the backend.
+Find consolidation opportunities: moves that turn scattered, hand-rolled UI into a small set of reusable **primitives** and **components** driven by **variants** and **tokens**, with one consistent way to reach the backend. Goal: one place to change each visual decision.
 
-## Scope
+**Scope.** Written for React/Preact + Tailwind. On other frameworks or styling layers the principles hold but the concrete advice doesn't map; say so instead of forcing it, and skip the Tailwind-only checks (7–9). **Non-goals:** performance, full a11y audit, test coverage, visual redesign, general code review.
 
-This skill assumes a **React or Preact** codebase styled primarily with **Tailwind**. The concrete guidance — JSX, `cva`/`classname-variants`, the token mechanics — is written for that stack. On a non-React framework (Vue, Svelte, Angular) or a non-Tailwind styling layer (CSS Modules, vanilla-extract, styled-components), the *principles* still hold but the specific recommendations and code won't map — say so rather than forcing them. The token, theme-restriction, and Tailwind-linting checks (7–9) only apply when Tailwind is the styling layer; skip them otherwise.
+## Vocabulary
 
-**Non-goals.** This is an architecture-and-consolidation pass, not a general code review. It does **not** do performance optimization, a full accessibility audit (only primitive selection where a11y is a side benefit), test coverage, or visual redesign. The opinionated state/data defaults in the further checks (signals, jotai, form/validation libraries) are *defaults to suggest*, not findings to impose — flag them as preferences and defer to whatever the project already does.
+Use these terms exactly, in the report, in diffs and in commit messages. Never drift to "widget", "control", "style", "modifier", "constant", "magic number", "wrapper component", or a loose "API call".
 
-## Glossary
-
-Use these terms exactly in every suggestion. Consistent language is the point — don't drift into "widget," "style," or "wrapper." Full definitions in [GLOSSARY.md](GLOSSARY.md).
-
-- **Primitive** — a universal, domain-agnostic UI building block (Button, Input, Dialog, Stack). Knows nothing about your domain. Lives in `ui/`.
+- **Primitive** — domain-agnostic building block (Button, Input, Dialog, Stack). Lives in `ui/`; must be liftable into another project unchanged.
 - **Component** — composes primitives with domain knowledge (`OrderCard`, `UserMenu`).
-- **Variant** — a named modification of a primitive selected by prop (`size`, `intent`, `tone`), resolved by a variant library, not by branching JSX.
-- **Token** — a named design decision (color, spacing, radius, font size) referenced by name, never by raw value.
-- **Variant library** — `cva` or `classname-variants`: maps variant props to class strings in one declaration.
-- **Hand-rolled** — a thing built in place that duplicates a primitive or library component that already exists (or should).
-- **One-off value** — a raw literal (`mt-[13px]`, `text-[#3b7af0]`) used inline instead of a token.
-- **Backend seam** — the single, consistent way the app talks to the server.
+- **Variant** — named modification of a primitive selected by prop (`intent`, `size`, `tone`), resolved by a **variant library** (`cva`, `classname-variants`, `tailwind-variants`), never by branching in JSX.
+- **Token** — named design decision (color, spacing, radius, font size, shadow, z-index).
+- **One-off value** — raw literal used inline (`mt-[13px]`, `text-[#3b7af0]`, `style={{ marginTop: 13 }}`).
+- **Hand-rolled** — built in place although an equivalent primitive or library component exists (or should).
+- **Backend seam** — the single way a concern reaches the server (query hooks, server actions, typed RPC client).
 
-Key principles (full list in [GLOSSARY.md](GLOSSARY.md)):
+## Principles
 
-- **Rule of three.** Two look-alikes is a coincidence; the third proves a primitive. Don't extract before the third.
-- **Branch in the variant map, not in JSX.** A component with `if (primary) … else if (danger) …` className soup wants a variant library.
-- **One decision, one place.** Every color, spacing step, and radius is a token; every primitive has exactly one definition.
-- **One backend seam.** Pick server actions *or* an API/query layer per concern and use it consistently — mixing both for the same data is the smell.
+- **Rule of three.** Extract a primitive only at the third occurrence. Two is at most a `Speculative` note.
+- **Branch in the variant map, not in JSX.**
+- **One decision, one place.** Every primitive has one definition; every shared visual value is a token.
+- **Consolidate to variants, don't fork.** Delete the forks once the variant version exists.
+- **No passthrough `className`** into components or primitives. Appearance → variant; layout/positioning → wrapper the parent owns. Details in CHECKS.md F1.
+- **Don't introduce `tailwind-merge`/`cn`.** Keep it where the project already has it.
+- **One backend seam per concern.** The smell is mixing, not the choice.
+- **Primitive vs component is enough.** Don't impose Atomic Design unless the project already uses it.
+- **Align before adopting.** Conform to tools the project already uses; suggest a tool only when none fills the role.
+- **Components render; logic lives elsewhere.** If it can be tested without a render, it belongs in a framework-free module.
 
 ## Process
 
 ### 1. Detect the stack
 
-Before judging anything, learn what the project already uses. See [STACK-DETECTION.md](STACK-DETECTION.md) for the exact files and greps. Establish:
+Everything is relative to what exists. Establish: framework and rendering (React vs Preact, Next app/pages router, server components), styling and **Tailwind major version** (v4 can still load a legacy JS config via `@config` — note that), UI library, variant library, className helper, data layer, state management (for Preact: signals, hooks, or mixed), lint/format toolchain.
 
-- **Framework & rendering**: React / Preact / Next (app or pages router) / Remix / Vite SPA. Are there Server Components?
-- **Styling**: Tailwind (which major version?), CSS Modules, vanilla-extract, styled-components, plain CSS.
-- **UI library**: shadcn/ui (look for `components/ui/` + `components.json`), Radix/Ark/React Aria, MUI, Mantine, Chakra — or none.
-- **Variant handling**: `cva` (class-variance-authority), `classname-variants`, `tailwind-variants`, or hand-branched classNames.
-- **className helper**: `cn`/`clsx` + `tailwind-merge`, or string concatenation.
-- **Data layer**: TanStack Query / SWR / RTK Query, server actions, tRPC, raw `fetch` in `useEffect`.
-- **Linting**: `eslint-plugin-tailwindcss`, `prettier-plugin-tailwindcss`.
-- **Primitives doc**: an existing per-project skill, `ui/README.md`, or UI section in `CLAUDE.md`/`AGENTS.md` documenting the component vocabulary — if present, it's canonical; align findings to it.
-
-Everything downstream is **relative to what exists**. If the project already standardizes on `cva`, align *to* `cva` — don't suggest switching. Recommend adopting a tool only when none is present.
+Points that are easy to miss:
+- **shadcn/ui** is copied in, not a dependency: detect `components.json` + `components/ui/`. Note the flavor (Radix vs Base UI imports).
+- A **primitives doc** (per-project skill, `ui/README.md`, UI section in `CLAUDE.md`/`AGENTS.md`) is the canonical vocabulary. Align findings to it; flag it only if it has drifted from the code.
+- An unfamiliar linter/formatter is the established toolchain, not "no linter".
 
 ### 2. Analyze
 
-**Detection is grep-first and runs on the whole tree — always.** The mechanical detection in every check (the `rg` commands for one-off values, hand-branched classNames, `!important`, exported class strings, backend patterns, icon sprawl…) is cheap and must scan the **entire** codebase regardless of size. **Never sample, scope, or spot-read the detection greps** — that's what makes a report miss obvious hits and feel like it looked at "random bits." Run the full grep set first; that inventory is the backbone of the analysis.
+**Detection greps always run on the whole tree.** Never sample or scope them. The grep inventory is the backbone of the report.
 
-**Scoping applies only to the deep-read judgment passes, and only above small.** Some checks need actual reading and design judgment, not a grep — spotting consolidation candidates (check 6), tracing a component's responsibilities (F11), judging whether near-look-alikes are really one primitive (check 1). That *reading* is what gets expensive on a big codebase. So:
-- **Small app** (you can read every component in one pass — roughly a few dozen components): **no scoping.** Read all of it. Don't invoke the "sample" escape hatch at all; on a small project there's nothing to scope away, and a partial pass here is a bug, not a saving.
-- **Large codebase**: scope *the deep reading* (not the greps) to a **coherent unit** — a real feature/route boundary **plus the shared `ui/` layer** — chosen by asking the user which area matters most, never an arbitrary handful of files you happened to open. The grep inventory above still covers the whole tree; you're only narrowing where you read deeply.
-- Either way, **state the coverage in the report**: what was grep-scanned (the whole tree), what was deep-read (the named slice), and what was not. Never imply you reviewed everything when you scoped the reading.
+Only the **deep-read** passes (consolidation candidates, responsibilities of a component, whether look-alikes are one primitive) may be scoped:
+- **Small app** (a few dozen components): read everything. A partial pass here is a bug.
+- **Large codebase**: ask the user which area matters; deep-read that feature/route **plus the shared `ui/` layer**. Never an arbitrary handful of files.
+- State the coverage in the report: grep-scanned (whole tree), deep-read (named slice), not covered.
 
-Walk the codebase against the checks in [CHECKS.md](CHECKS.md): full-tree greps first, then deep reading over the in-scope slice. If the harness offers a sub-agent or parallel-search capability (e.g. Claude Code's `Explore` agent via the Agent tool), use it to fan the walk out; otherwise do it directly with the file-search and read tools. Run the checks the detected stack makes relevant; skip the ones it rules out. The dimensions:
+Use parallel sub-agents (e.g. `Explore`) when available. Walk the checks in [CHECKS.md](CHECKS.md) that the stack makes relevant:
 
-1. **Repeating patterns** → extract a reusable primitive/component (rule of three).
-2. **Underused primitives** → hand-rolled duplicates of something that already exists.
-3. **UI-library bypass** → hand-rolled components that should come from the installed library (shadcn/ui etc.).
-4. **Missing (or undocumented) `ui/` layer** → no home for universal primitives, or no written vocabulary for the ones that exist.
-5. **Variant handling** → see [VARIANTS.md](VARIANTS.md). Align on the existing variant library, or adopt one; replace className branching.
-6. **Consolidation** → near-identical components that should be one component with variants.
-7. **One-off Tailwind values** → see [TOKENS.md](TOKENS.md). Promote literals to tokens.
-8. **Theme bloat** → restrict a default theme to the tokens actually used.
-9. **Tailwind linting** → set it up if absent.
-10. **Backend access** → one consistent seam; flag mixed patterns.
+1. Repeating patterns → extract a primitive/component
+2. Underused primitives → hand-rolled duplicates
+3. UI-library bypass
+4. Missing or undocumented `ui/` layer
+5. Variant handling
+6. Consolidation into one component with variants
+7. One-off values → tokens
+8. Theme bloat → closed theme
+9. Tailwind linting
+10. Backend seam
 
-Plus the **further checks** in [CHECKS.md](CHECKS.md): passthrough `className` / `!important` overrides (refactor the component — never patch with `cn`/`tailwind-merge`), accessibility primitives, forms, data-fetching/state consistency, Server/Client boundaries, icon-set sprawl, prop-API design, loading/error/empty patterns, folder organization, business logic that belongs outside the component (extract testable logic into its own file), and oversized multi-responsibility components (split by responsibility, never by line count).
+Plus further checks F1–F11 (passthrough `className`/`!important`, a11y primitives, forms, state, RSC boundary, icons, prop API, loading/error/empty, folders, business logic in components, oversized components).
 
-Don't follow the list mechanically — note where you feel friction, then map it to the nearest check. Apply the **rule of three** before proposing any extraction: two occurrences is not yet a primitive.
+Don't follow the list mechanically: note where you feel friction, then map it to the nearest check.
 
-### 3. Present findings as an HTML report
+### 3. Report
 
-Write a self-contained HTML file to the OS temp directory so nothing lands in the repo. Resolve the temp dir from `$TMPDIR`, falling back to `/tmp` (or `%TEMP%` on Windows), and write to `<tmpdir>/frontend-review-<timestamp>.html`. Open it (`open` on macOS, `xdg-open` on Linux, `start` on Windows) and tell the user the absolute path.
+Write a self-contained HTML report to `$TMPDIR` (fallback `/tmp`, `%TEMP%` on Windows) as `frontend-review-<timestamp>.html`, never into the repo. Open it and give the absolute path. Format and rules: [REPORT.md](REPORT.md).
 
-The report is **Tailwind via CDN**, grouped by the dimensions above. Each finding is a card with a **before/after**: the actual offending JSX/classNames on the left, the consolidated version on the right. For UI work the diff *is* the argument — show real code, real variant maps, real token names. See [HTML-REPORT.md](HTML-REPORT.md) for the scaffold and card patterns.
-
-Each card carries a **recommendation strength** badge (`Strong`, `Worth exploring`, `Speculative`) and an **effort** tag (`mechanical`, `localized`, `cross-cutting`). End with a **Top recommendation** section.
-
-Do NOT start editing yet. After the file is written, hand off for selection — don't make the user copy text back out of the report. **Whatever you present must cover every finding in the report — by item when they fit, by group when they don't. Never a curated subset.** The prompt is how the user drives the apply loop, not a shortlist of your favourites.
-
-- **If the harness has an interactive multi-select / checklist prompt** (e.g. Claude Code's question UI), present findings as selectable items labeled by report number + title + badges:
-  - **When the findings fit the picker's option budget**, list them *all* — spread across several grouped questions (e.g. one question per dimension) if one question can't hold them — so nothing is dropped.
-  - **When there are more findings than the picker can show individually**, don't truncate to the top few. Switch *granularity*: present one selectable option per dimension ("All Token findings (7)", "All Variant findings (3)", …) so every finding is still reachable, and tell the user they can also reply with specific finding numbers for finer control.
-- **Otherwise** (no interactive picker), recommend starting with the **Top recommendation** and ask the user to confirm it or name the findings they want — by number/title, so nothing has to be pasted.
-
-Either way, sanity-check before sending: does the prompt give the user a path to *every* finding the report surfaced? If not, regroup until it does.
+Do not edit code yet. Hand off for selection so the user never has to copy text out of the report. **The prompt must reach every finding** — never a curated subset:
+- With an interactive multi-select (e.g. AskUserQuestion): list all findings as "number + title + badges", spread over several questions (one per dimension) if needed. If there are more findings than the picker can hold, offer one option per dimension ("All token findings (7)") and say the user can also reply with finding numbers.
+- Without a picker: recommend the Top recommendation and ask the user to confirm it or name findings by number.
 
 ### 4. Apply loop
 
-**Before applying any visual finding, establish a screenshot baseline.** Consolidating forks into one variant-driven primitive and remapping one-off values to tokens is exactly the kind of change that compiles clean and renders *wrong* — a dropped `compoundVariant`, a token resolving to a different shade. "It builds" does not catch this; only a before/after visual comparison does.
+**Visual findings need a screenshot baseline first** (checks 5–8, and any change that touches rendered output). These changes compile clean and render wrong (a dropped `compoundVariant`, a token that resolves to another shade).
 
-So, before touching any consolidation (check 6), variant-migration (check 5), or token (checks 7–8) finding:
+1. Confirm a tool that can capture the running app exists in this harness (browser-automation MCP, project screenshot command, `run` skill, …).
+2. Capture "before" screenshots of every screen the picked findings touch.
 
-1. Confirm a screenshot-capable tool is actually available in *this* harness — a browser-automation MCP (e.g. Chrome DevTools), a project screenshot/visual-test command, a headless capture script, or any flow that can drive the running app and capture rendered output. (Under Claude Code that may be a `run`/`verify` skill; under another harness use whatever equivalent it offers.)
-2. Capture **"before" screenshots** of every screen/component the picked findings touch.
+**If you cannot get "before" screenshots, stop.** Don't apply visual findings blind. Offer to apply only non-visual findings (e.g. backend seam) and ask how to continue.
 
-**If you cannot produce the "before" screenshots — no suitable tool is available, or the app won't run — stop. Do not apply visual findings blind.** Report that you have no way to verify visual changes, hand the user the findings report to act on manually (or apply only the non-visual findings, e.g. the backend-seam consolidation, which has no rendered output to regress), and ask how they want to proceed. Bailing is correct here; a silent unverified restyle is not.
+Then apply **one finding per change**: rebuild, capture "after", compare with the baseline, confirm only intended changes. Then update the report in place: card → `Done` only after it is applied **and** verified (never on a clean compile alone), declined → `Skipped`, bump the applied count. Tell the user to refresh the tab.
 
-With a baseline in hand, apply incrementally — one finding per change. After each, rebuild **and** capture an "after" screenshot, diff it against the baseline, and confirm the only changes are intended. **Then update the report in place** (it's the same file you wrote in step 3): flip that finding's card to `Done` *only after it's applied and verified* — never on a clean compile alone — and mark any finding the user declined as `Skipped`. The report doubles as the running checklist of what's applied versus outstanding; tell the user to refresh the tab to see progress (and update the applied count in the summary band as you go). See [HTML-REPORT.md](HTML-REPORT.md) for the status mechanics. As decisions crystallize:
-
-- **Adopting a variant library or `ui/` layer for the first time?** Set up the smallest viable version first (one primitive end-to-end), confirm it fits, then migrate the rest. See [VARIANTS.md](VARIANTS.md).
-- **Promoting one-off values to tokens?** Add the token, migrate call sites, then prune the theme — in that order. See [TOKENS.md](TOKENS.md).
-- **Consolidating components?** Build the variant-driven replacement, migrate call sites, delete the originals. The duplicates are waste once the variant version exists — delete them, don't leave them beside the new one.
-- **Standardizing the backend seam?** Migrate one feature fully before touching the next, so the codebase is never half-converted in a confusing way.
-
-Keep using the glossary terms while you work — a consistent vocabulary in the diffs and commit messages is part of the deliverable.
+Order inside a finding:
+- **First variant library or `ui/` layer:** add the dependency, convert one primitive (usually Button) end-to-end with its call sites, let the user confirm the shape, then migrate the rest one primitive at a time.
+- **Tokens:** add the token, migrate call sites, then prune the theme.
+- **Consolidation:** build the variant-driven primitive, migrate call sites, delete the forks.
+- **Backend seam:** migrate one feature fully before the next.
